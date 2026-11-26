@@ -1,7 +1,5 @@
-import socket, threading, sys
-from textual.app import App, ComposeResult
-from textual.widgets import Footer, Header 
-from enum import Enum
+import socket, threading, sys, asyncio
+from aioconsole import ainput
 
 DISCONNECT_MESSAGE = ["/leave", "/quit", "/bye", "/part", "/exit"]
 COMMANDS = ["/list"]
@@ -13,9 +11,23 @@ SERVER = SERVER[:-3]
 ADDR = (SERVER, PORT)
 base = SERVER
 
-def check_for_messages():
+disconnected = asyncio.Event()
+
+async def check_for_connection():
+    pass
+
+async def check_for_messages():
+    reader, writer = await asyncio.open_connection(sock=client)
     while True:
-        recv_message = client.recv(2048).decode(FORMAT)
+        try:    
+            recv_message = await reader.read(2048)
+        except (ConnectionResetError, asyncio.IncompleteReadError):
+            print("Server has been closed")
+            disconnected.set()
+
+            break
+
+        recv_message = recv_message.decode(FORMAT)
 
         if len(recv_message) != 0:
             print(recv_message)
@@ -27,11 +39,9 @@ def send(msg):
     send_length += b' ' * (HEADER - len(send_length))
     client.send(send_length)
     client.send(message)
+ 
 
-if __name__ == "__main__":
-    input_thread = threading.Thread(target=check_for_messages, daemon=True)
-    
-    def handle_subnet_input():
+async def handle_subnet_input():
         SERVERSUB_IDENT = input("Enter Subnet: ")
         while True:
             if len(SERVERSUB_IDENT) > 3:
@@ -52,33 +62,42 @@ if __name__ == "__main__":
                     client.connect(ADDR)
                     username = input("Enter Your Username: ").strip()
                     send(username)
-                    input_thread.start()
+                    check_for_client_messages = asyncio.create_task(check_for_messages())                   
                 
                 except ConnectionRefusedError:
                     print("Not a valid Subnet\n")
                     print("Try Again")
-                    handle_subnet_input()
+                    await handle_subnet_input()
                     break
                 
                 except OSError:
                     print("Not a valid Subnet\n")
                     print("Try Again")
-                    handle_subnet_input()
+                    await handle_subnet_input()
                     break
                 
                 else:
                     break
-    
-    handle_subnet_input()
+
+async def chat_input():
     while True:
-        message = input("")
+        message = await ainput("")
 
         if message in DISCONNECT_MESSAGE:
             send(message)
             print(f"Disconnected from {ADDR}")
+            disconnected.set()
+            check_for_client_messages.cancel()
             sys.exit()
             break
-        
-
+    
         else:
             send(message)
+
+
+async def main(): #change to async :steam_happy:
+    await handle_subnet_input()
+    await_chat_input = asyncio.create_task(chat_input())
+    await disconnected.wait()
+    await_chat_input.cancel()
+asyncio.run(main())
